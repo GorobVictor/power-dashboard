@@ -5,11 +5,12 @@ import { kyivDate } from "@/server/outages/schedules";
 const minute = 60_000;
 const hour = 60 * minute;
 const queues = ["4.1", "4.2"];
+const cycleStart = Date.now();
 
 function sample(time: number) {
-  const cycle = time / (3 * hour);
+  const cycle = (time - cycleStart) / (3 * hour) + Math.PI / 2;
   const backupLoadPowerW = Math.round(380 + 110 * Math.sin(time / (8 * minute)));
-  const charging = Math.sin(cycle) > 0.4;
+  const charging = Math.sin(cycle) < 0;
   return {
     time,
     socPct: Math.round(67 + 19 * Math.cos(cycle)),

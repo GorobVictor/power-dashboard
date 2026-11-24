@@ -2,7 +2,7 @@
 
 import { BatteryCharging, Clock3, Zap } from "lucide-react";
 import { Card } from "@/components/ui/card";
-import { dischargeMinutes, formatDischargeTime } from "./battery-runtime";
+import { batteryTimeDisplay } from "./battery-runtime";
 import { useDashboardLive } from "./live";
 import { MetricValue } from "./metric-value";
 import { mobilePanelClassName, StatusBadge } from "./panel";
@@ -14,7 +14,7 @@ export function BatteryOverview({ className }: { className?: string }) {
   const { measurement, station: device } = station;
   const stale = stationStale || connection !== "connected";
   const { socPct, batteryPowerW, remainingEnergyWh, inverterState } = measurement;
-  const runtime = stale || inverterState === 6 ? null : dischargeMinutes(remainingEnergyWh, batteryPowerW);
+  const time = batteryTimeDisplay({ energyWh: remainingEnergyWh, socPct, batteryPowerW, inverterState, stale });
   const status = stale ? "Останні дані" : inverterState === 6 ? "Байпас" : batteryPowerW === null ? "Стан невідомий"
     : batteryPowerW > 0 ? "Заряджається" : batteryPowerW < 0 ? "Розряджається" : "У спокої";
   const energy = remainingEnergyWh === null ? null : remainingEnergyWh >= 1000 ? remainingEnergyWh / 1000 : remainingEnergyWh;
@@ -36,7 +36,7 @@ export function BatteryOverview({ className }: { className?: string }) {
         </div>
         <dl className="grid grid-cols-2 gap-2 lg:grid-cols-1">
           <div className="min-w-0 rounded-xl bg-muted/55 px-2 py-2 lg:px-3 lg:py-2.5"><dt className="flex items-center gap-1.5 text-xs text-muted-foreground"><Zap aria-hidden="true" className="hidden size-3.5 lg:block" /> Запас енергії</dt><dd className="mt-1 text-sm font-semibold tabular-nums lg:text-base">{energy === null ? "—" : <>{new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 2 }).format(energy)} <span className="text-xs font-medium">{remainingEnergyWh !== null && remainingEnergyWh >= 1000 ? "кВт·год" : "Вт·год"}</span></>}</dd></div>
-          <div className="min-w-0 rounded-xl bg-muted/55 px-2 py-2 lg:px-3 lg:py-2.5"><dt className="flex items-center gap-1.5 text-xs text-muted-foreground"><Clock3 aria-hidden="true" className="hidden size-3.5 lg:block" /> Час роботи</dt><dd className="mt-1 text-xs font-semibold lg:text-sm">{runtime !== null ? formatDischargeTime(runtime) : stale ? "Потрібні свіжі дані" : inverterState === 6 ? "Байпас" : batteryPowerW !== null && batteryPowerW >= 0 ? "Без розряду" : "Бракує даних"}{runtime !== null && <span className="mt-0.5 hidden text-[0.65rem] font-normal text-muted-foreground lg:block">за поточної потужності</span>}</dd></div>
+          <div className="min-w-0 rounded-xl bg-muted/55 px-2 py-2 lg:px-3 lg:py-2.5"><dt className="flex items-center gap-1.5 text-xs text-muted-foreground"><Clock3 aria-hidden="true" className="hidden size-3.5 lg:block" /> {time.label}</dt><dd className="mt-1 text-xs font-semibold lg:text-sm">{time.value}{time.estimated && <span className="mt-0.5 hidden text-[0.65rem] font-normal text-muted-foreground lg:block">за поточної потужності</span>}</dd></div>
         </dl>
       </div>
     </Card>

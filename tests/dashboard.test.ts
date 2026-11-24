@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { sealData } from "iron-session";
-import { dischargeMinutes, formatDischargeTime } from "../src/app/dashboard/battery-runtime.ts";
+import { batteryTimeDisplay, chargeMinutes, dischargeMinutes, formatDischargeTime } from "../src/app/dashboard/battery-runtime.ts";
 import { clockTime, outageIntervals, scheduleIntervals } from "../src/server/outages/intervals.ts";
 import { addTelemetrySample, shiftTelemetryDate, telemetryWindow } from "../src/lib/telemetry-history.ts";
 import { matchesCredentials, matchesDashboardCredentials } from "../src/server/credentials.ts";
@@ -149,6 +149,29 @@ test("discharge estimate uses remaining energy and battery draw and preserves ze
   assert.equal(dischargeMinutes(4_680, null), null);
   assert.equal(dischargeMinutes(4_680, 0), null);
   assert.equal(dischargeMinutes(4_680, 150), null);
+});
+
+test("charge estimate uses estimated capacity and current battery power", () => {
+  assert.equal(chargeMinutes(2_500, 50, 500), 300);
+  assert.equal(chargeMinutes(5_000, 100, 500), 0);
+  assert.equal(chargeMinutes(0, 50, 500), 0);
+  for (const soc of [null, 0, -1, 101, NaN, Infinity]) assert.equal(chargeMinutes(2_500, soc, 500), null);
+  for (const energy of [null, -1, NaN, Infinity]) assert.equal(chargeMinutes(energy, 50, 500), null);
+  for (const power of [null, 0, -1, NaN, Infinity]) assert.equal(chargeMinutes(2_500, 50, power), null);
+});
+
+test("battery time display follows charge, discharge, full, bypass and stale states", () => {
+  const sample = { energyWh: 2_500, socPct: 50, batteryPowerW: 500, inverterState: 2, stale: false };
+  assert.deepEqual(batteryTimeDisplay(sample), { label: "До повного заряду", value: "≈ 5 год 0 хв", estimated: true });
+  assert.deepEqual(batteryTimeDisplay({ ...sample, batteryPowerW: -500 }), { label: "Час роботи", value: "≈ 5 год 0 хв", estimated: true });
+  assert.deepEqual(batteryTimeDisplay({ ...sample, socPct: 100, energyWh: null }), { label: "До повного заряду", value: "Повністю заряджено", estimated: false });
+  assert.equal(batteryTimeDisplay({ ...sample, socPct: 100, batteryPowerW: 0 }).value, "Повністю заряджено");
+  assert.equal(batteryTimeDisplay({ ...sample, socPct: 0 }).value, "Бракує даних");
+  assert.equal(batteryTimeDisplay({ ...sample, energyWh: null }).value, "Бракує даних");
+  assert.equal(batteryTimeDisplay({ ...sample, batteryPowerW: 0 }).value, "Без розряду");
+  assert.equal(batteryTimeDisplay({ ...sample, inverterState: 6 }).value, "Байпас");
+  assert.equal(batteryTimeDisplay({ ...sample, socPct: 100, stale: true }).value, "Потрібні свіжі дані");
+  assert.equal(batteryTimeDisplay({ ...sample, socPct: 100, inverterState: 6 }).value, "Байпас");
 });
 
 test("schedule comparison distinguishes interval changes and incomplete schedules", async () => {
