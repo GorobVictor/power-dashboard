@@ -21,12 +21,14 @@ export function nextPollAt(previous: number, now: number, interval: number): num
 
 export function ping(ip: string, signal: AbortSignal): Promise<boolean> {
   return new Promise((resolve, reject) => {
-    const args = process.platform === "darwin" ? ["-n", "-c", "1", "-W", "1000", ip] : ["-n", "-c", "1", "-W", "1", ip];
+    const macOS = process.platform === "darwin";
+    const args = ["-n", "-c", "1", macOS ? "-t" : "-W", "1", ip];
+    const noReplyCode = macOS ? 2 : 1;
     execFile("ping", args, { signal, timeout: 3_000 }, (error, stdout, stderr) => {
       if (!error) return resolve(true);
       if (signal.aborted) return reject(signal.reason);
       const detail = `${stdout} ${stderr}`;
-      if (typeof error.code === "number" && error.code === 1 && !/operation not permitted|permission denied|cannot create|invalid argument/i.test(detail)) return resolve(false);
+      if (error.code === noReplyCode && !/operation not permitted|permission denied|cannot create|invalid argument/i.test(detail)) return resolve(false);
       reject(new Error(`ping failed: ${stderr.trim() || error.message}`));
     });
   });
