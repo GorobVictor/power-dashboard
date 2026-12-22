@@ -87,6 +87,35 @@ test("power transition uses the last continuous event and queues the message ato
   assert.deepEqual(queries.find((query) => query.sql.startsWith("SELECT soc_pct"))?.args, ["station-a", at(12)]);
 });
 
+test("a confirmed outage uses the first miss in history and both Telegram durations", async () => {
+  const { savePowerState } = await import("../src/server/power/monitor.ts");
+  const queries: { sql: string; args?: unknown[] }[] = [];
+  const firstMiss = at(12);
+  const confirmedAt = new Date(firstMiss.getTime() + 2_000);
+  const restoredAt = new Date(confirmedAt.getTime() + 100);
+  let lastEvent = { status: "online", observedAt: at(11) };
+  const db = {
+    async query(sql: string, args?: unknown[]) {
+      queries.push({ sql, args });
+      if (sql.startsWith("SELECT status, observed_at")) return { rows: [lastEvent] };
+      if (sql.startsWith("INSERT INTO power_monitor_events")) {
+        lastEvent = { status: args?.[0] as string, observedAt: args?.[1] as Date };
+      }
+      return { rows: [] };
+    },
+  } as unknown as import("pg").Client;
+
+  const offline = await savePowerState(db, { status: "online", lastKnownStatus: "online", checkedAt: at(11) }, "offline", confirmedAt, true, firstMiss);
+  assert.deepEqual(lastEvent, { status: "offline", observedAt: firstMiss });
+  assert.equal(offline.checkedAt, confirmedAt);
+  await savePowerState(db, offline, "online", restoredAt, true, restoredAt, 30_000, true);
+
+  const messages = queries.filter(({ sql }) => sql.startsWith("INSERT INTO telegram_outbox"));
+  assert.equal(messages.length, 2);
+  assert.match((messages[0].args?.[0] as string[])[0], /Зі світлом: щонайменше 1 год\n/);
+  assert.match((messages[1].args?.[0] as string[])[0], /Без світла: щонайменше 2 с\n/);
+});
+
 
 test("battery lookup keeps zero and rejects missing, stale or unknown charge", async () => {
   const { findChargeAt } = await import("../src/server/stations/repository.ts");

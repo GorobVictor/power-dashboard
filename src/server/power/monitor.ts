@@ -13,10 +13,22 @@ import { enqueueTelegramMessages } from "../telegram/outbox.ts";
 
 export type PowerStatus = "online" | "offline" | "unknown";
 export type State = { status: PowerStatus; lastKnownStatus: "online" | "offline" | null; checkedAt: Date };
+type MissedPings = { count: number; firstAt: Date };
 const log = createLogger("worker.power");
 
 export function nextPollAt(previous: number, now: number, interval: number): number {
   return Math.max(previous + interval, now);
+}
+
+export function observePing(status: PowerStatus | undefined, missedPings: MissedPings | null, result: boolean | null, at: Date) {
+  if (result === null) return { status: "unknown", eventAt: at, missedPings: null } as const;
+  if (result) return { status: "online", eventAt: at, missedPings: null } as const;
+  if (status === "offline") return { status, eventAt: at, missedPings: null };
+
+  const firstAt = missedPings?.firstAt ?? at;
+  const count = (missedPings?.count ?? 0) + 1;
+  if (count === 3) return { status: "offline", eventAt: firstAt, missedPings: null } as const;
+  return { status, eventAt: at, missedPings: { count, firstAt } };
 }
 
 export function ping(ip: string, signal: AbortSignal): Promise<boolean> {
@@ -55,16 +67,16 @@ export async function savePowerState(db: Client, previous: State | undefined, st
     await db.query(`INSERT INTO power_monitor_state (id, status, last_known_status, checked_at, stale_after_ms, last_online_at, last_offline_at)
       VALUES (true, $1::text, $2::text, $3::timestamptz, $4::integer,
         CASE WHEN $5::boolean THEN $3::timestamptz END,
-        CASE WHEN $1::text = 'offline' THEN $3::timestamptz END)
+        CASE WHEN $1::text = 'offline' THEN $6::timestamptz END)
       ON CONFLICT (id) DO UPDATE SET status = $1::text, last_known_status = $2::text,
       checked_at = $3::timestamptz, stale_after_ms = $4::integer,
       last_online_at = CASE WHEN $5::boolean THEN $3::timestamptz ELSE power_monitor_state.last_online_at END,
-      last_offline_at = CASE WHEN $1::text = 'offline' AND power_monitor_state.last_known_status IS DISTINCT FROM 'offline' THEN $3::timestamptz ELSE power_monitor_state.last_offline_at END`, [status, known, at, staleAfterMs, successful]);
+      last_offline_at = CASE WHEN $1::text = 'offline' AND power_monitor_state.last_known_status IS DISTINCT FROM 'offline' THEN $6::timestamptz ELSE power_monitor_state.last_offline_at END`, [status, known, at, staleAfterMs, successful, eventAt]);
     if (shouldNotify) {
-      const current = outageQueue ? await getCurrentOutages(outageQueue, at, (date, queue) => findCurrentSchedules(db, date, queue)) : null;
-      const schedule = powerScheduleDetails(outageQueue, at, current?.schedules ?? [], current?.stale ?? null);
-      const charge = station ? await findChargeAt(db, station.id, at, station.staleAfterMs) : null;
-      await enqueueTelegramMessages(db, [powerMessage(status, at, previousStart, schedule, charge)]);
+      const current = outageQueue ? await getCurrentOutages(outageQueue, eventAt, (date, queue) => findCurrentSchedules(db, date, queue)) : null;
+      const schedule = powerScheduleDetails(outageQueue, eventAt, current?.schedules ?? [], current?.stale ?? null);
+      const charge = station ? await findChargeAt(db, station.id, eventAt, station.staleAfterMs) : null;
+      await enqueueTelegramMessages(db, [powerMessage(status, eventAt, previousStart, schedule, charge)]);
     }
     await db.query("SELECT pg_notify('power_dashboard_updates', $1)", [JSON.stringify({ type: "power" })]);
   });
@@ -95,6 +107,7 @@ export async function collectPower(shutdown: AbortSignal, notify: boolean, outag
           state = await savePowerState(db, state, "unknown", new Date(), false, unknownAt, staleAfterMs);
         }
         let nextPoll = performance.now();
+        let missedPings: MissedPings | null = null;
         while (!signal.aborted) {
           let result: boolean | null;
           try { result = await ping(ip, signal); }
@@ -104,15 +117,13 @@ export async function collectPower(shutdown: AbortSignal, notify: boolean, outag
             result = null;
           }
           const at = new Date();
-          if (result === null) {
-            state = await savePowerState(db, state, "unknown", at, false, at, staleAfterMs);
-          } else {
-            const status = result ? "online" : "offline";
-            if (state?.status !== status) {
-              if (result) log.info("Socket is responding", { ip });
-              else log.warn("Socket is not responding", { ip });
-            }
-            state = await savePowerState(db, state, status, at, notify, at, staleAfterMs, result, outageQueue, station);
+          const observation = observePing(state?.status, missedPings, result, at);
+          missedPings = observation.missedPings;
+          const { status, eventAt } = observation;
+          if (status !== undefined) {
+            if (state?.status !== status && status === "online") log.info("Socket is responding", { ip });
+            if (state?.status !== status && status === "offline") log.warn("Socket is not responding", { ip });
+            state = await savePowerState(db, state, status, at, notify, eventAt, staleAfterMs, result === true, outageQueue, station);
           }
           const now = performance.now();
           nextPoll = nextPollAt(nextPoll, now, interval);

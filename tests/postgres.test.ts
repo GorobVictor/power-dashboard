@@ -75,7 +75,12 @@ test("PostgreSQL migrations, station isolation, and outage history", { skip: !co
       const later = new Date(at.getTime() + 1000);
       state = await savePowerState(db, state, "online", later, true);
       assert.equal((await readPower(db))?.lastOnlineAt, at.toISOString());
-      state = await savePowerState(db, state, "offline", later, true);
+      const confirmedAt = new Date(later.getTime() + 500);
+      state = await savePowerState(db, state, "offline", confirmedAt, true, later);
+      const offline = await readPower(db);
+      assert.equal(offline?.checkedAt, confirmedAt.toISOString());
+      assert.equal(offline?.lastOfflineAt, later.toISOString());
+      assert.deepEqual(offline?.events.at(-1), { status: "offline", observedAt: later.toISOString() });
       state = await savePowerState(db, state, "unknown", new Date(later.getTime() + 1000), true);
       state = await savePowerState(db, state, "offline", new Date(later.getTime() + 2000), true);
       assert.equal((await readPower(db))?.lastOfflineAt, later.toISOString());
